@@ -39,9 +39,15 @@ class NoteIn(BaseModel):
 
 
 @app.get("/notes")
-def list_notes():
+def list_notes(q: str = ""):
+    """List notes, optionally filtered by a search term in title or content."""
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     with db() as conn:
-        rows = conn.execute("SELECT * FROM notes ORDER BY updated_at DESC, id DESC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM notes WHERE title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' "
+            "ORDER BY updated_at DESC, id DESC",
+            (like, like),
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
