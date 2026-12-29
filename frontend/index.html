@@ -23,6 +23,8 @@
   <h1>Notes</h1>
   <p id="error"></p>
 
+  <input id="search" type="search" placeholder="Search notes..." style="width:100%;box-sizing:border-box;margin-bottom:1rem">
+
   <form id="form">
     <input id="title" placeholder="Title" required maxlength="200">
     <textarea id="content" rows="4" placeholder="Write something..."></textarea>
@@ -55,10 +57,11 @@
     }
 
     async function load() {
-      const notes = await api("/notes");
+      const q = $("search").value.trim();
+      const notes = await api("/notes" + (q ? "?q=" + encodeURIComponent(q) : ""));
       const list = $("list");
       list.innerHTML = "";
-      if (!notes.length) list.textContent = "No notes yet.";
+      if (!notes.length) list.textContent = q ? "No matching notes." : "No notes yet.";
       for (const n of notes) {
         const div = document.createElement("div");
         div.className = "note";
@@ -98,6 +101,7 @@
     }
 
     $("cancel").onclick = resetForm;
+    $("search").oninput = load;
 
     $("form").onsubmit = async (e) => {
       e.preventDefault();
