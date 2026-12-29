@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    form { display: flex; flex-direction: column; gap: .5rem; margin-bottom: 1.5rem; }
+    input, textarea { font: inherit; padding: .5rem; border: 1px solid #bbb; border-radius: 6px; }
+    button { font: inherit; padding: .4rem .9rem; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+    button.secondary { background: #e5e7eb; color: #222; }
+    button.danger { background: #dc2626; }
+    .note { border: 1px solid #ddd; border-radius: 8px; padding: .8rem 1rem; margin-bottom: .8rem; }
+    .note h3 { margin: 0 0 .3rem; }
+    .note p { margin: 0 0 .6rem; white-space: pre-wrap; }
+    .note small { color: #777; }
+    .actions { display: flex; gap: .4rem; margin-top: .5rem; }
+    #error { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <h1>Notes</h1>
+  <p id="error"></p>
+
+  <form id="form">
+    <input id="title" placeholder="Title" required maxlength="200">
+    <textarea id="content" rows="4" placeholder="Write something..."></textarea>
+    <div class="actions">
+      <button type="submit" id="save">Add note</button>
+      <button type="button" class="secondary" id="cancel" hidden>Cancel</button>
+    </div>
+  </form>
+
+  <div id="list"></div>
+
+  <script>
+    const API = "http://localhost:8000";
+    let editingId = null;
+    const $ = (id) => document.getElementById(id);
+
+    async function api(path, opts = {}) {
+      try {
+        const res = await fetch(API + path, {
+          headers: { "Content-Type": "application/json" },
+          ...opts,
+        });
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        $("error").textContent = "";
+        return res.status === 204 ? null : res.json();
+      } catch (e) {
+        $("error").textContent = e.message;
+        throw e;
+      }
+    }
+
+    async function load() {
+      const notes = await api("/notes");
+      const list = $("list");
+      list.innerHTML = "";
+      if (!notes.length) list.textContent = "No notes yet.";
+      for (const n of notes) {
+        const div = document.createElement("div");
+        div.className = "note";
+        const h = document.createElement("h3"); h.textContent = n.title;
+        const p = document.createElement("p"); p.textContent = n.content;
+        const s = document.createElement("small"); s.textContent = "Updated " + n.updated_at + " UTC";
+        const actions = document.createElement("div"); actions.className = "actions";
+        const edit = document.createElement("button"); edit.className = "secondary"; edit.textContent = "Edit";
+        edit.onclick = () => startEdit(n);
+        const del = document.createElement("button"); del.className = "danger"; del.textContent = "Delete";
+        del.onclick = async () => {
+          if (!confirm("Delete this note?")) return;
+          await api(`/notes/${n.id}`, { method: "DELETE" });
+          if (editingId === n.id) resetForm();
+          load();
+        };
+        actions.append(edit, del);
+        div.append(h, p, s, actions);
+        list.append(div);
+      }
+    }
+
+    function startEdit(n) {
+      editingId = n.id;
+      $("title").value = n.title;
+      $("content").value = n.content;
+      $("save").textContent = "Save changes";
+      $("cancel").hidden = false;
+      $("title").focus();
+    }
+
+    function resetForm() {
+      editingId = null;
+      $("form").reset();
+      $("save").textContent = "Add note";
+      $("cancel").hidden = true;
+    }
+
+    $("cancel").onclick = resetForm;
+
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      const body = JSON.stringify({ title: $("title").value, content: $("content").value });
+      if (editingId) await api(`/notes/${editingId}`, { method: "PUT", body });
+      else await api("/notes", { method: "POST", body });
+      resetForm();
+      load();
+    };
+
+    load();
+  </script>
+</body>
+</html>
