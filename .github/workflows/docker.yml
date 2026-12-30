@@ -63,3 +63,47 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Runs only after the image has been built and pushed to GHCR on main.
+  # Copies that same image into Google Artifact Registry and deploys it to Cloud Run.
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read      # pull the image from GHCR
+      id-token: write     # lets GitHub prove its identity to GCP (no key file)
+    env:
+      REGION: ${{ vars.GCP_REGION }}
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      AR_IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/notes/notes-app-backend
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Log in to GHCR and Artifact Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Copy image from GHCR to Artifact Registry
+        run: |
+          TAG="sha-${GITHUB_SHA::7}"
+          docker pull "${{ env.IMAGE }}:${TAG}"
+          docker tag  "${{ env.IMAGE }}:${TAG}" "${AR_IMAGE}:${TAG}"
+          docker push "${AR_IMAGE}:${TAG}"
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Deploy to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: notes-api
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ env.AR_IMAGE }}:${{ env.TAG }}
+          flags: --allow-unauthenticated --max-instances=1 --port=8000
