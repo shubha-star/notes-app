@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 
@@ -5,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-DB_PATH = Path(__file__).parent / "notes.db"
+DB_PATH = Path(os.environ.get("DB_DIR", Path(__file__).parent)) / "notes.db"
 
 app = FastAPI(title="Notes API")
 app.add_middleware(
