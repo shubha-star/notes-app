@@ -8,10 +8,13 @@ from pydantic import BaseModel, Field
 
 DB_PATH = Path(os.environ.get("DB_DIR", Path(__file__).parent)) / "notes.db"
 
+# Extra allowed frontend origins, comma-separated (set on Cloud Run after the frontend is deployed)
+EXTRA_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
 app = FastAPI(title="Notes API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5500", "http://127.0.0.1:5500"],
+    allow_origins=["http://localhost:5500", "http://127.0.0.1:5500", *EXTRA_ORIGINS],
     allow_methods=["*"],
     allow_headers=["*"],
 )
