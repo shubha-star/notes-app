@@ -10,7 +10,23 @@ env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/notes-app-backend
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Run tests
+        run: pytest backend
+
   build:
+    needs: test   # only build/push the image if tests pass
     runs-on: ubuntu-latest
     permissions:
       contents: read
