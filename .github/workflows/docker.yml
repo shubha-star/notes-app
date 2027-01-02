@@ -12,6 +12,19 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: notes
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -22,8 +35,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
-      - name: Run tests
+      - name: Run tests (SQLite)
         run: pytest backend
+
+      - name: Run tests (PostgreSQL)
+        run: pytest backend
+        env:
+          DB_HOST: localhost
+          DB_NAME: notes
+          DB_USER: postgres
+          DB_PASSWORD: postgres
 
   build:
     needs: test   # only build/push the image if tests pass
@@ -109,7 +130,15 @@ jobs:
           service: notes-api
           region: ${{ vars.GCP_REGION }}
           image: ${{ env.AR_IMAGE }}:${{ env.TAG }}
-          flags: --allow-unauthenticated --max-instances=1 --port=8000
+          # Cloud SQL is reached through a unix socket under /cloudsql/<connection name>
+          env_vars: |
+            DB_HOST=/cloudsql/${{ vars.GCP_SQL_CONNECTION }}
+            DB_NAME=notes
+            DB_USER=notes_app
+          # the password comes from Secret Manager, never from the repo
+          secrets: |
+            DB_PASSWORD=notes-db-password:latest
+          flags: --allow-unauthenticated --max-instances=1 --port=8000 --add-cloudsql-instances=${{ vars.GCP_SQL_CONNECTION }}
 
   build-frontend:
     runs-on: ubuntu-latest
