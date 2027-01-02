@@ -77,3 +77,34 @@ def test_search_treats_percent_literally():
     make("Plain", "nothing")
     res = client.get("/notes", params={"q": "%"})
     assert [n["title"] for n in res.json()] == ["Sale"]
+
+
+def test_busy_database_returns_503_with_retry_after(monkeypatch):
+    """If no database connection frees up in time, the API must say 'busy', not crash."""
+    import main
+    from psycopg_pool import PoolTimeout
+
+    def busy():
+        raise PoolTimeout("no connection available")
+
+    monkeypatch.setattr(main, "db", busy)
+    res = client.get("/notes")
+    assert res.status_code == 503
+    assert res.headers["retry-after"] == "2"
+    assert res.json()["detail"] == "Server busy, please try again"
+
+
+@pytest.mark.skipif(not __import__("main").USE_PG, reason="the pool only exists with PostgreSQL")
+def test_requests_queue_for_connections_instead_of_failing():
+    """With a small pool, many simultaneous requests must all succeed by waiting their turn."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    make("Queue", "x")
+
+    def call(_):
+        with TestClient(app) as c:
+            return c.get("/notes").status_code
+
+    with ThreadPoolExecutor(max_workers=30) as ex:
+        codes = list(ex.map(call, range(60)))
+    assert codes.count(200) == 60

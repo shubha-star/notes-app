@@ -45,6 +45,7 @@ jobs:
           DB_NAME: notes
           DB_USER: postgres
           DB_PASSWORD: postgres
+          DB_POOL_MAX: "3"   # tiny pool, so the queue test really has to queue
 
   build:
     needs: test   # only build/push the image if tests pass
@@ -138,7 +139,7 @@ jobs:
           # the password comes from Secret Manager, never from the repo
           secrets: |
             DB_PASSWORD=notes-db-password:latest
-          flags: --allow-unauthenticated --max-instances=1 --port=8000 --add-cloudsql-instances=${{ vars.GCP_SQL_CONNECTION }}
+          flags: --allow-unauthenticated --max-instances=1 --concurrency=40 --port=8000 --add-cloudsql-instances=${{ vars.GCP_SQL_CONNECTION }}
 
   build-frontend:
     runs-on: ubuntu-latest
