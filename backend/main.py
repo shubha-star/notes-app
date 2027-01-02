@@ -6,6 +6,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 
 # --- Database selection -------------------------------------------------------
@@ -15,8 +17,8 @@ USE_PG = bool(os.environ.get("DB_HOST"))
 DB_PATH = Path(os.environ.get("DB_DIR", Path(__file__).parent)) / "notes.db"
 
 if USE_PG:
-    import psycopg
     from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
 
 # SQL differences between the two databases
 PH = "%s" if USE_PG else "?"          # parameter placeholder
@@ -34,20 +36,52 @@ app.add_middleware(
 )
 
 
+# --- Connection pool (this is the request queue) ------------------------------
+# At most POOL_MAX database connections are ever open from this container. When all of
+# them are busy, extra requests WAIT here (up to POOL_TIMEOUT seconds) instead of
+# failing. If the wait runs out, the request gets a 503 "busy" answer (see below).
+POOL_MAX = int(os.environ.get("DB_POOL_MAX", "10"))
+POOL_TIMEOUT = float(os.environ.get("DB_POOL_TIMEOUT", "5"))
+
+pool = None
+if USE_PG:
+    pool = ConnectionPool(
+        conninfo="",
+        kwargs={
+            "host": os.environ["DB_HOST"],  # a hostname, or /cloudsql/<connection-name> on Cloud Run
+            "dbname": os.environ.get("DB_NAME", "notes"),
+            "user": os.environ.get("DB_USER", "notes_app"),
+            "password": os.environ.get("DB_PASSWORD", ""),
+            "row_factory": dict_row,
+        },
+        min_size=min(2, POOL_MAX),
+        max_size=POOL_MAX,
+        timeout=POOL_TIMEOUT,
+        open=False,
+    )
+    pool.open(wait=True, timeout=30)
+
+
+@app.exception_handler(PoolTimeout)
+async def server_busy(request, exc):
+    """No database connection became free in time: tell the client to retry."""
+    return JSONResponse(
+        {"detail": "Server busy, please try again"},
+        status_code=503,
+        headers={"Retry-After": "2"},
+    )
+
+
 @contextmanager
 def db():
-    """Open a connection, commit on success, roll back on error, always close."""
+    """Yield a connection; commit on success, roll back on error."""
     if USE_PG:
-        conn = psycopg.connect(
-            host=os.environ["DB_HOST"],  # a hostname, or /cloudsql/<connection-name> on Cloud Run
-            dbname=os.environ.get("DB_NAME", "notes"),
-            user=os.environ.get("DB_USER", "notes_app"),
-            password=os.environ.get("DB_PASSWORD", ""),
-            row_factory=dict_row,
-        )
-    else:
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
+        # borrows a connection from the pool (waits if none is free), returns it afterwards
+        with pool.connection() as conn:
+            yield conn
+        return
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
     try:
         yield conn
         conn.commit()

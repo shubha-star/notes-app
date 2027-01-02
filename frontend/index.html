@@ -42,12 +42,20 @@
     let editingId = null;
     const $ = (id) => document.getElementById(id);
 
+    // Retries when the server says "busy" (429/503), waiting a little longer each time.
     async function api(path, opts = {}) {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       try {
-        const res = await fetch(API + path, {
-          headers: { "Content-Type": "application/json" },
-          ...opts,
-        });
+        let res;
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          res = await fetch(API + path, {
+            headers: { "Content-Type": "application/json" },
+            ...opts,
+          });
+          if ((res.status !== 429 && res.status !== 503) || attempt === 4) break;
+          $("error").textContent = "Server busy, retrying...";
+          await sleep(1000 * attempt);
+        }
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
         $("error").textContent = "";
         return res.status === 204 ? null : res.json();
